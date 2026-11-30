@@ -160,3 +160,7 @@ Archive in Xcode (Product › Archive) with the Leveler scheme once per platform
 `fm.beard.Leveler` is shared, so the Mac and iOS apps can be one universal
 purchase. Bump `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` before each
 submission.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

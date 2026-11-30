@@ -2,11 +2,11 @@ import SwiftUI
 
 struct SettingsView: View {
     @Bindable private var settings = LevelerSettings.shared
-    @Environment(AppUpdater.self) private var updater
 
     var body: some View {
         Form {
             Section("Loudness") {
+                #if os(macOS)
                 LabeledContent("Target") {
                     HStack {
                         Slider(value: $settings.targetLoudness, in: -24 ... -10, step: 0.5)
@@ -26,14 +26,36 @@ struct SettingsView: View {
                 LabeledContent("Presets") {
                     HStack {
                         ForEach(LoudnessPreset.all) { preset in
-                            Button(preset.name) {
-                                settings.targetLoudness = preset.loudness
-                                settings.truePeakCeiling = preset.ceiling
-                            }
-                            .controlSize(.small)
+                            Button(preset.name) { apply(preset) }
+                                .controlSize(.small)
                         }
                     }
                 }
+                #else
+                VStack(alignment: .leading) {
+                    HStack {
+                        Text("Target")
+                        Spacer()
+                        Text(String(format: "%.1f LUFS", settings.targetLoudness)).monospacedDigit().foregroundStyle(.secondary)
+                    }
+                    Slider(value: $settings.targetLoudness, in: -24 ... -10, step: 0.5)
+                }
+                VStack(alignment: .leading) {
+                    HStack {
+                        Text("True-peak ceiling")
+                        Spacer()
+                        Text(String(format: "%.1f dBTP", settings.truePeakCeiling)).monospacedDigit().foregroundStyle(.secondary)
+                    }
+                    Slider(value: $settings.truePeakCeiling, in: -3 ... -0.5, step: 0.5)
+                }
+                Menu {
+                    ForEach(LoudnessPreset.all) { preset in
+                        Button(String(format: "%@ (%.0f LUFS)", preset.name, preset.loudness)) { apply(preset) }
+                    }
+                } label: {
+                    Label("Presets", systemImage: "slider.horizontal.3")
+                }
+                #endif
                 Text("Leveling is a slow, look-ahead gain ride that keeps speech at a steady level without pumping noise in pauses, followed by a true-peak limiter. Nothing else is changed.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -125,6 +147,7 @@ struct SettingsView: View {
                 }
             }
 
+            #if os(macOS)
             Section("Save Location") {
                 Picker("Save leveled files", selection: $settings.saveMode) {
                     ForEach(SaveMode.allCases) { mode in
@@ -145,24 +168,43 @@ struct SettingsView: View {
                     }
                 }
                 Toggle("Show in Finder when finished", isOn: $settings.revealWhenDone)
-            }
-
-            WatchedFoldersSettings()
-
-            Section("Updates") {
-                @Bindable var updater = updater
-                Toggle("Automatically check for updates", isOn: $updater.automaticallyChecksForUpdates)
-                LabeledContent("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""))") {
-                    Button("Check for Updates…") { updater.checkForUpdates() }
-                        .disabled(!updater.canCheckForUpdates)
+                if settings.saveMode == .nextToOriginal {
+                    Text("macOS asks once per folder for permission to save next to the original. Leveler remembers the folders you allow.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Button("Forget Allowed Folders") { settings.forgetAllGrants() }
+                        .controlSize(.small)
                 }
             }
+            #else
+            Section("Saving") {
+                Toggle("Also save leveled videos to Photos", isOn: $settings.saveVideosToPhotos)
+                Text("Leveled files are saved in the Files app under \(deviceFolderName) › Leveler, and can be shared from the list.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            #endif
+
+            Section {
+                LabeledContent("Version", value: "\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""))")
+            }
         }
+        #if os(macOS)
         .formStyle(.grouped)
         .frame(minWidth: 520, maxWidth: 520, minHeight: 320, maxHeight: .infinity)
         .background(SettingsWindowSizer())
+        #else
+        .navigationTitle("Settings")
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
     }
 
+    private func apply(_ preset: LoudnessPreset) {
+        settings.targetLoudness = preset.loudness
+        settings.truePeakCeiling = preset.ceiling
+    }
+
+    #if os(macOS)
     private func chooseFolder() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
@@ -174,6 +216,7 @@ struct SettingsView: View {
             settings.setFixedFolder(url)
         }
     }
+    #endif
 }
 
 #if os(macOS)
@@ -292,5 +335,5 @@ private struct SettingSlider: View {
 }
 
 #Preview {
-    SettingsView().environment(AppUpdater())
+    SettingsView()
 }

@@ -15,12 +15,16 @@ replaced.
   (Voice Isolation, Mouth De-click, Breath Control; see below), and where
   files are saved: next to the original, ask every time, or a fixed folder.
 
-Pure AVFoundation + Accelerate, no ffmpeg. Distributed outside the App Store
-(Developer ID, notarized, not sandboxed) with Sparkle for updates.
+Pure AVFoundation + Accelerate, no ffmpeg.
 
-This branch (`main`) is the direct-download Mac build. The `App-Store` branch
-is the App Store build: one sandboxed target for Mac, iPhone and iPad, without
-Sparkle. The audio engine in `Leveler/Engine/` is the same on both.
+This branch (`App-Store`) is the App Store build: one target for Mac, iPhone
+and iPad, sandboxed, no Sparkle. The `main` branch is the direct-download Mac
+build with Sparkle updates, served from beardfm.app.
+
+On iPhone and iPad, files come in from the Files app, the Photos library, the
+share sheet or a drag on iPad, and leveled files are saved in the app's
+Documents folder (Files › On My iPhone › Leveler), with a Share button per
+file and an optional "also save videos to Photos" setting.
 
 ## How the leveling works
 
@@ -122,30 +126,37 @@ Breath Control is the last gain stage, after the leveler:
 
 ## Project notes
 
-- Xcode 27 project, macOS 27 deployment target, Swift with approachable
-  concurrency. Sources live in `Leveler/` as a synchronized folder; `Engine/`
-  has no UI dependencies and can be compiled on its own for testing.
-- The app is not sandboxed, so "next to the original" just works. The
-  folder-permission code path in `JobQueue` only kicks in if the destination
-  isn't writable (it would matter again if the sandbox were turned back on).
-- `SettingSlider` in `SettingsView` is the shared labelled slider row.
+- Xcode 27 project, deployment targets macOS 26 and iOS 26, Swift with
+  approachable concurrency and MainActor default isolation. Sources live in
+  `Leveler/` as a synchronized folder; `Engine/` has no UI dependencies and
+  compiles on every platform unchanged.
+- Platform splits are `#if os(macOS)` / `#if os(iOS)` blocks in `LevelerApp`,
+  `ContentView`, `SettingsView`, `JobQueue` and `LevelerSettings`. The engine
+  has none. `SettingSlider` in `SettingsView` is the shared labelled slider
+  (form row on Mac, stacked on iPhone/iPad).
+- iPhone Duo: `Views/HingeLayout.swift` observes the hinge with SwiftUI's
+  `onHingeChange` (iOS 27.1). Flat, the app is one screen on either display.
+  Partially open, it splits into two panes with a 44 pt band left clear over
+  the fold (vertical in the book posture, horizontal in the laptop posture)
+  and shows Settings on the second half. On the simulator, launch with
+  `--hinge partiallyOpen` to force that layout for screenshots.
+- Mac sandbox: the app can only write where the user has pointed it. "Next to
+  the original" asks once per folder (an Open panel titled "Allow") and remembers
+  the folder with a security-scoped bookmark. Entitlements are applied to the
+  macOS SDK only (`CODE_SIGN_ENTITLEMENTS[sdk=macosx*]`).
+- `Leveler/PrivacyInfo.xcprivacy` declares the UserDefaults API use.
+  `Info.plist` adds document types, in-place document opening, Files-app
+  sharing of the Documents folder and the Photos "add only" usage string.
 - Icon: `swift Tools/make-icon.swift Leveler/Assets.xcassets/AppIcon.appiconset`
-  regenerates the icon set (blue tile, white level bars).
+  regenerates the Mac icon set (rounded tile with shadow) and the opaque
+  full-bleed iOS icon.
 - Debug builds run the DSP unoptimised and are roughly 50× slower than Release.
   Use Release to judge speed.
 
-## Releases and updates
+## Shipping
 
-Updates ship through Sparkle (SPM, 2.6+). The feed is
-`https://beardfm.app/leveler/appcast.xml`, kept in the beardfm.app site repo at
-`site/static/leveler/appcast.xml`; DMGs live next to iPod Pro Max's at
-`site/static/downloads/Leveler-<version>.dmg` (plus `Leveler.dmg` for the
-latest). Update signatures use the EdDSA key in the login keychain, account
-`leveler`; its public half is `SUPublicEDKey` in `Leveler/Info.plist`.
-
-1. Bump `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` (Sparkle compares
-   the latter) and optionally write `release-notes/<version>.html`.
-2. `Tools/release.sh` builds, signs and packages `dist/Leveler <version>.dmg`.
-   Add `--notarize` to notarize, and `--notarize --upload` to also sign the
-   update, copy it into beardfm.app, add it to the appcast and deploy the site.
-3. Commit the beardfm.app changes.
+Archive in Xcode (Product › Archive) with the Leveler scheme once per platform
+(Any Mac, Any iOS Device) and upload to App Store Connect. The bundle ID
+`fm.beard.Leveler` is shared, so the Mac and iOS apps can be one universal
+purchase. Bump `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` before each
+submission.

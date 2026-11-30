@@ -28,10 +28,8 @@ final class LevelingJob: Identifiable {
     var report: LevelingReport?
     var startedAt: Date?
     var finishedAt: Date?
-    /// Where the leveled copy was written, once known.
-    var outputURL: URL?
-    /// Queued by a watched folder rather than by the user; doesn't bring the window forward.
-    var isFromWatchedFolder = false
+    /// iPhone and iPad: the leveled video was also added to the Photos library.
+    var savedToPhotos = false
     nonisolated let cancelToken = CancelToken()
 
     init(sourceURL: URL) { self.sourceURL = sourceURL }

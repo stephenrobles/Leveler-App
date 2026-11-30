@@ -2,16 +2,16 @@ import SwiftUI
 
 @main
 struct LevelerApp: App {
+    private let queue = JobQueue.shared
+
+    #if os(macOS)
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @Environment(\.openWindow) private var openWindow
-    private let queue = JobQueue.shared
-    @State private var updater = AppUpdater()
 
     var body: some Scene {
         Window("Leveler", id: "main") {
             ContentView()
                 .environment(queue)
-                .environment(updater)
                 .frame(minWidth: 460, minHeight: 360)
                 .task { showSettingsIfRequested() }
         }
@@ -19,13 +19,9 @@ struct LevelerApp: App {
         // When the app is launched by opening files, AppKit skips the default window; make sure
         // the window is up whenever something lands in the queue.
         .onChange(of: queue.jobs.count) { _, count in
-            if count > 0, queue.jobs.last?.isFromWatchedFolder == false { openWindow(id: "main") }
+            if count > 0 { openWindow(id: "main") }
         }
         .commands {
-            CommandGroup(after: .appInfo) {
-                Button("Check for Updates…") { updater.checkForUpdates() }
-                    .disabled(!updater.canCheckForUpdates)
-            }
             CommandGroup(replacing: .newItem) {
                 Button("Open…") { openFiles() }
                     .keyboardShortcut("o")
@@ -42,7 +38,6 @@ struct LevelerApp: App {
         // sizes the window to its content and lets the height be dragged.
         Window("Leveler Settings", id: "settings") {
             SettingsView()
-                .environment(updater)
         }
         .windowResizability(.contentSize)
         .restorationBehavior(.disabled)
@@ -66,34 +61,45 @@ struct LevelerApp: App {
             queue.add(panel.urls)
         }
     }
-}
+    #else
+    @State private var showSettingsOnLaunch = false
+    @State private var forcedHingePosture: HingePosture?
 
-/// Receives files opened from the Finder, the Dock icon, or `open -a Leveler file`.
-final class AppDelegate: NSObject, NSApplicationDelegate {
-    private var launchedAtLogin = false
-
-    func applicationWillFinishLaunching(_ notification: Notification) {
-        launchedAtLogin = LoginItem.launchEventIsLoginItem
-        Notifier.install()
-        FolderWatcher.shared.configure(accepts: WatchProcessor.accepts, process: WatchProcessor.level)
-    }
-
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        if LoginItem.launchEventIsLoginItem { launchedAtLogin = true }
-        if launchedAtLogin {
-            // Started by the system at login to watch folders: stay out of the way.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                NSApp.windows.filter { $0.isVisible && $0.canBecomeMain }.forEach { $0.close() }
-            }
+    var body: some Scene {
+        WindowGroup {
+            ContentView(showSettingsOnLaunch: showSettingsOnLaunch, forcedHingePosture: forcedHingePosture)
+                .environment(queue)
+                .task { seedFromLaunchArguments() }
         }
     }
 
+    /// Simulator only: `xcrun simctl launch <udid> fm.beard.Leveler <file paths…>` queues files,
+    /// which is how App Store screenshots are produced without tapping through pickers.
+    private func seedFromLaunchArguments() {
+        #if targetEnvironment(simulator)
+        let paths = CommandLine.arguments.dropFirst().filter { $0.hasPrefix("/") }
+        let urls = paths.map { URL(fileURLWithPath: $0) }.filter { FileManager.default.fileExists(atPath: $0.path) }
+        if !urls.isEmpty { queue.add(urls) }
+        if CommandLine.arguments.contains("--show-settings") { showSettingsOnLaunch = true }
+        if let i = CommandLine.arguments.firstIndex(of: "--hinge"), i + 1 < CommandLine.arguments.count {
+            forcedHingePosture = HingePosture(rawValue: CommandLine.arguments[i + 1])
+        }
+        #endif
+    }
+    #endif
+}
+
+#if os(macOS)
+/// Receives files opened from the Finder, the Dock icon, or `open -a Leveler file`.
+final class AppDelegate: NSObject, NSApplicationDelegate {
     func application(_ application: NSApplication, open urls: [URL]) {
         JobQueue.shared.add(urls)
     }
 
-    /// Quit with the last window unless something is still being leveled or a folder is being watched.
+    /// Quit with the last window unless something is still being leveled.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        !JobQueue.shared.jobs.contains { $0.isActive } && !FolderWatcher.shared.isWatching
+        !JobQueue.shared.jobs.contains { $0.isActive }
     }
+
 }
+#endif

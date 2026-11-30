@@ -1,7 +1,8 @@
 // Renders the Leveler app icon: white audio level bars on a blue tile.
 //
 // Usage: swift Tools/make-icon.swift <output-dir>
-// Writes icon_<size>.png for 16…1024 into <output-dir>.
+// Writes icon_<size>.png for 16…1024 (macOS, with the rounded tile and shadow) and
+// icon_ios_1024.png (iOS, full-bleed and opaque; the system applies the mask) into <output-dir>.
 import AppKit
 
 let canvas: CGFloat = 1024
@@ -39,11 +40,11 @@ func fill(_ path: CGPath, in context: CGContext, gradient colors: [CGColor], loc
 }
 
 /// Five level-meter bars, tallest in the middle, centred on the tile.
-func barPaths() -> [CGPath] {
+func barPaths(scale: CGFloat = barScale) -> [CGPath] {
     let heights: [CGFloat] = [0.40, 0.68, 1.0, 0.80, 0.52]
-    let barWidth: CGFloat = 92 * barScale
-    let gap: CGFloat = 46 * barScale
-    let maxHeight: CGFloat = 520 * barScale
+    let barWidth: CGFloat = 92 * scale
+    let gap: CGFloat = 46 * scale
+    let maxHeight: CGFloat = 520 * scale
     let totalWidth = CGFloat(heights.count) * barWidth + CGFloat(heights.count - 1) * gap
     let left = 512 - totalWidth / 2
     let centerY: CGFloat = 512
@@ -105,9 +106,39 @@ func render(size: Int) -> Data {
     return rep.representation(using: .png, properties: [:])!
 }
 
+/// iOS icon: the same artwork filling the whole square, no tile shadow, no transparency.
+func renderIOS(size: Int) -> Data {
+    let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    let context = NSGraphicsContext(bitmapImageRep: rep)!.cgContext
+    context.scaleBy(x: CGFloat(size) / canvas, y: CGFloat(size) / canvas)
+    context.setShouldAntialias(true)
+    let square = CGPath(rect: CGRect(x: 0, y: 0, width: canvas, height: canvas), transform: nil)
+    fill(square, in: context, gradient: [color(0x3F8CFF), color(0x2A66F0), color(0x1B46CC)], locations: [0, 0.55, 1],
+         from: CGPoint(x: 512, y: 1024), to: CGPoint(x: 512, y: 0))
+    let glow = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: [color(0x8EC5FF, 0.45), color(0x8EC5FF, 0)] as CFArray, locations: [0, 1])!
+    context.drawRadialGradient(glow, startCenter: CGPoint(x: 512, y: 512), startRadius: 0, endCenter: CGPoint(x: 512, y: 512), endRadius: 500, options: [])
+    // The tile occupies 824 of 1024 on macOS; scale the bars up to match that proportion.
+    for bar in barPaths(scale: barScale * 1024 / 824) {
+        context.saveGState()
+        context.setShadow(offset: CGSize(width: 0, height: -10), blur: 24, color: color(0x0A2A80, 0.45))
+        context.addPath(bar)
+        context.setFillColor(color(0xFFFFFF))
+        context.fillPath()
+        context.restoreGState()
+        fill(bar, in: context, gradient: [color(0xFFFFFF), color(0xE6F0FF)], locations: [0, 1],
+             from: CGPoint(x: 512, y: 870), to: CGPoint(x: 512, y: 154))
+    }
+    // Flatten to opaque RGB: iOS rejects icons with an alpha channel.
+    let opaque = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size, bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 32)!
+    let octx = NSGraphicsContext(bitmapImageRep: opaque)!.cgContext
+    octx.draw(rep.cgImage!, in: CGRect(x: 0, y: 0, width: size, height: size))
+    return opaque.representation(using: .png, properties: [:])!
+}
+
 let output = URL(fileURLWithPath: CommandLine.arguments.dropFirst().first ?? ".")
 try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
 for size in [16, 32, 64, 128, 256, 512, 1024] {
     try render(size: size).write(to: output.appending(path: "icon_\(size).png"))
 }
+try renderIOS(size: 1024).write(to: output.appending(path: "icon_ios_1024.png"))
 print("Wrote icons to \(output.path)")

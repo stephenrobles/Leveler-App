@@ -58,6 +58,7 @@ final class LevelerSettings {
         static let revealWhenDone = "revealWhenDone"
         static let outputChannels = "outputChannels"
         static let exportWAVWithVideo = "exportWAVWithVideo"
+        static let saveVideosToPhotos = "saveVideosToPhotos"
         static let voiceIsolation = "voiceIsolation"
         static let voiceIsolationAmount = "voiceIsolationAmount"
         static let mouthDeclick = "mouthDeclick"
@@ -79,6 +80,8 @@ final class LevelerSettings {
     var truePeakCeiling: Double {
         didSet { defaults.set(truePeakCeiling, forKey: Key.ceiling) }
     }
+    /// Where video and audio outputs go (Mac). On iPhone and iPad everything is saved in the
+    /// app's Documents folder, which shows up in the Files app.
     var saveMode: SaveMode {
         didSet { defaults.set(saveMode.rawValue, forKey: Key.saveMode) }
     }
@@ -91,6 +94,10 @@ final class LevelerSettings {
     /// For video sources, also write the leveled audio as a WAV next to the video.
     var exportWAVWithVideo: Bool {
         didSet { defaults.set(exportWAVWithVideo, forKey: Key.exportWAVWithVideo) }
+    }
+    /// iPhone and iPad: add leveled videos to the Photos library as well.
+    var saveVideosToPhotos: Bool {
+        didSet { defaults.set(saveVideosToPhotos, forKey: Key.saveVideosToPhotos) }
     }
     /// Run Apple's Voice Isolation effect on the audio before leveling.
     var voiceIsolation: Bool {
@@ -159,6 +166,7 @@ final class LevelerSettings {
         revealWhenDone = defaults.object(forKey: Key.revealWhenDone) as? Bool ?? false
         outputChannels = OutputChannels(rawValue: defaults.string(forKey: Key.outputChannels) ?? "") ?? .keepOriginal
         exportWAVWithVideo = defaults.object(forKey: Key.exportWAVWithVideo) as? Bool ?? false
+        saveVideosToPhotos = defaults.object(forKey: Key.saveVideosToPhotos) as? Bool ?? false
         voiceIsolation = defaults.object(forKey: Key.voiceIsolation) as? Bool ?? false
         voiceIsolationAmount = defaults.object(forKey: Key.voiceIsolationAmount) as? Double ?? 100
         mouthDeclick = defaults.object(forKey: Key.mouthDeclick) as? Bool ?? false
@@ -196,10 +204,18 @@ final class LevelerSettings {
                                        sensitivity: breathControlSensitivity, outputBreathsOnly: breathControlBreathsOnly)
     }
 
-    // MARK: Folder bookmarks
+    // MARK: Folder bookmarks (security-scoped; the app is sandboxed)
+
+    #if os(macOS)
+    private static let bookmarkOptions: URL.BookmarkCreationOptions = .withSecurityScope
+    private static let resolveOptions: URL.BookmarkResolutionOptions = .withSecurityScope
+    #else
+    private static let bookmarkOptions: URL.BookmarkCreationOptions = []
+    private static let resolveOptions: URL.BookmarkResolutionOptions = []
+    #endif
 
     func setFixedFolder(_ url: URL) {
-        fixedFolderBookmark = try? url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
+        fixedFolderBookmark = try? url.bookmarkData(options: Self.bookmarkOptions, includingResourceValuesForKeys: nil, relativeTo: nil)
     }
 
     /// The fixed folder, if its bookmark still resolves. The caller owns the security scope.
@@ -215,7 +231,7 @@ final class LevelerSettings {
     }
 
     func rememberGrant(for folder: URL) {
-        guard let data = try? folder.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil) else { return }
+        guard let data = try? folder.bookmarkData(options: Self.bookmarkOptions, includingResourceValuesForKeys: nil, relativeTo: nil) else { return }
         folderGrants[folder.standardizedFileURL.path] = data
     }
 
@@ -235,7 +251,7 @@ final class LevelerSettings {
 
     private static func resolve(bookmark: Data, startAccessing: Bool = true) -> URL? {
         var stale = false
-        guard let url = try? URL(resolvingBookmarkData: bookmark, options: .withSecurityScope, relativeTo: nil, bookmarkDataIsStale: &stale) else { return nil }
+        guard let url = try? URL(resolvingBookmarkData: bookmark, options: resolveOptions, relativeTo: nil, bookmarkDataIsStale: &stale) else { return nil }
         if startAccessing {
             guard url.startAccessingSecurityScopedResource() else { return nil }
         }

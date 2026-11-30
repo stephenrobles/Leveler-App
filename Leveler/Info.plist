@@ -29,11 +29,11 @@
 			</array>
 		</dict>
 	</array>
-	<key>SUEnableAutomaticChecks</key>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
-	<key>SUFeedURL</key>
-	<string>https://beardfm.app/leveler/appcast.xml</string>
-	<key>SUPublicEDKey</key>
-	<string>zeuZn0C5sXam5rgm9mOkNlLuyJcJdO/2gCgAE022stk=</string>
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Leveler saves leveled videos to your Photos library when you turn that option on.</string>
 </dict>
 </plist>

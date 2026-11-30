@@ -1,7 +1,15 @@
 import Foundation
-import AppKit
 import Observation
 import UniformTypeIdentifiers
+import CoreTransferable
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+import SwiftUI
+import Photos
+import PhotosUI
+#endif
 
 /// Owns the list of jobs and runs them one after another.
 @MainActor @Observable
@@ -23,11 +31,6 @@ final class JobQueue {
         for url in urls where Self.accepts(url) {
             jobs.append(LevelingJob(sourceURL: url))
         }
-        processNext()
-    }
-
-    func add(_ job: LevelingJob) {
-        jobs.append(job)
         processNext()
     }
 
@@ -53,8 +56,17 @@ final class JobQueue {
         job.startedAt = Date()
         var scopes: [URL] = []
         defer { scopes.forEach { $0.stopAccessingSecurityScopedResource() } }
+        #if os(macOS)
         let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "Leveling audio")
         defer { ProcessInfo.processInfo.endActivity(activity) }
+        #else
+        let backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Leveling audio")
+        UIApplication.shared.isIdleTimerDisabled = true
+        defer {
+            UIApplication.shared.isIdleTimerDisabled = false
+            UIApplication.shared.endBackgroundTask(backgroundTask)
+        }
+        #endif
 
         if job.sourceURL.startAccessingSecurityScopedResource() { scopes.append(job.sourceURL) }
         do {
@@ -62,7 +74,6 @@ final class JobQueue {
                 job.state = .cancelled
                 return
             }
-            job.outputURL = destination
             let parameters = settings.levelingParameters
             let ceiling = settings.truePeakCeiling
             let forceMono = settings.outputChannels == .mono
@@ -96,9 +107,15 @@ final class JobQueue {
             job.progress = 1
             job.finishedAt = Date()
             job.state = .finished
+            #if os(macOS)
             if settings.revealWhenDone {
                 NSWorkspace.shared.activateFileViewerSelecting([destination])
             }
+            #else
+            if settings.saveVideosToPhotos && LevelingEngine.isVideo(destination) {
+                job.savedToPhotos = await Self.saveToPhotos(destination)
+            }
+            #endif
         } catch LevelerError.cancelled {
             job.state = .cancelled
         } catch {
@@ -108,6 +125,17 @@ final class JobQueue {
 
     // MARK: Destination
 
+    private static func uniqueURL(in folder: URL, baseName: String, ext: String) -> URL {
+        var candidate = folder.appendingPathComponent(baseName).appendingPathExtension(ext)
+        var n = 2
+        while FileManager.default.fileExists(atPath: candidate.path) {
+            candidate = folder.appendingPathComponent("\(baseName) \(n)").appendingPathExtension(ext)
+            n += 1
+        }
+        return candidate
+    }
+
+    #if os(macOS)
     /// Works out where the output goes, asking the user when the sandbox or settings require it.
     /// Any security scopes started along the way are appended to `scopes` for the caller to end.
     private func resolveDestination(for source: URL, scopes: inout [URL]) async -> URL? {
@@ -154,16 +182,6 @@ final class JobQueue {
         }
     }
 
-    private static func uniqueURL(in folder: URL, baseName: String, ext: String) -> URL {
-        var candidate = folder.appendingPathComponent(baseName).appendingPathExtension(ext)
-        var n = 2
-        while FileManager.default.fileExists(atPath: candidate.path) {
-            candidate = folder.appendingPathComponent("\(baseName) \(n)").appendingPathExtension(ext)
-            n += 1
-        }
-        return candidate
-    }
-
     private func askForFile(named baseName: String, ext: String, in folder: URL) async -> URL? {
         let panel = NSSavePanel()
         panel.title = "Save Leveled File"
@@ -189,4 +207,81 @@ final class JobQueue {
         guard response == .OK, let url = panel.url else { return nil }
         return url
     }
+
+    #else
+
+    /// iPhone and iPad: everything lands in the app's Documents folder, visible in Files.
+    private func resolveDestination(for source: URL, scopes: inout [URL]) async -> URL? {
+        let ext = LevelingEngine.outputExtension(for: source)
+        let baseName = source.deletingPathExtension().lastPathComponent + " leveled"
+        return Self.uniqueURL(in: Self.documentsFolder, baseName: baseName, ext: ext)
+    }
+
+    static var documentsFolder: URL {
+        let url = URL.documentsDirectory
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    /// Adds a leveled video to the Photos library. Returns whether it worked.
+    private static func saveToPhotos(_ url: URL) async -> Bool {
+        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard status == .authorized || status == .limited else { return false }
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: url)
+            }
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    // MARK: Photos import
+
+    /// Copies videos picked from the Photos library into a temporary folder and queues them.
+    func add(photoItems items: [PhotosPickerItem]) {
+        Task {
+            var urls: [URL] = []
+            for item in items {
+                if let movie = try? await item.loadTransferable(type: PickedVideo.self) {
+                    urls.append(movie.url)
+                }
+            }
+            add(urls)
+        }
+    }
+    #endif
 }
+
+#if os(iOS)
+/// "On My iPhone" or "On My iPad", as the Files app labels local storage.
+@MainActor var deviceFolderName: String {
+    UIDevice.current.userInterfaceIdiom == .pad ? "On My iPad" : "On My iPhone"
+}
+
+/// A video received from the Photos picker, copied to a temporary file we own.
+struct PickedVideo: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(contentType: .movie) { video in
+            SentTransferredFile(video.url)
+        } importing: { received in
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Imports", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let formatter = DateFormatter()
+            formatter.dateFormat = "yyyy-MM-dd 'at' h.mm.ss a"
+            let ext = received.file.pathExtension.isEmpty ? "mov" : received.file.pathExtension
+            var destination = folder.appendingPathComponent("Video \(formatter.string(from: Date()))").appendingPathExtension(ext)
+            var n = 2
+            while FileManager.default.fileExists(atPath: destination.path) {
+                destination = folder.appendingPathComponent("Video \(formatter.string(from: Date())) \(n)").appendingPathExtension(ext)
+                n += 1
+            }
+            try FileManager.default.copyItem(at: received.file, to: destination)
+            return PickedVideo(url: destination)
+        }
+    }
+}
+#endif
